@@ -1,4 +1,3 @@
-
 name: Build MysticPay APK
 
 on:
@@ -15,10 +14,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Get project
+      - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -35,7 +34,8 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Create Mystic Pay app
+      - name: Create MysticPay Android project
+        shell: bash
         run: |
           mkdir -p app/src/main/java/com/mysticpay/app
 
@@ -84,14 +84,18 @@ jobs:
                   applicationId 'com.mysticpay.app'
                   minSdk 23
                   targetSdk 28
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '1.1'
               }
           }
           EOF
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-feature
+                  android:name="android.hardware.telephony"
+                  android:required="false" />
 
               <uses-permission android:name="android.permission.RECEIVE_SMS" />
 
@@ -103,12 +107,10 @@ jobs:
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
-
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
-
                   </activity>
 
                   <receiver
@@ -116,11 +118,9 @@ jobs:
                       android:enabled="true"
                       android:exported="true"
                       android:permission="android.permission.BROADCAST_SMS">
-
                       <intent-filter android:priority="999">
                           <action android:name="android.provider.Telephony.SMS_RECEIVED" />
                       </intent-filter>
-
                   </receiver>
 
               </application>
@@ -140,139 +140,164 @@ jobs:
           import android.widget.ScrollView;
           import android.widget.TextView;
 
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.text.DateFormat;
+          import java.util.Date;
+          import java.util.Locale;
+
           public class MainActivity extends Activity {
 
-              private TextView statusText;
-              private TextView latestText;
+              private LinearLayout root;
 
               private int dp(int value) {
                   return (int) (value * getResources().getDisplayMetrics().density);
               }
 
-              private TextView makeText(String text, int size, int color) {
+              private TextView makeText(String value, int size, int color) {
                   TextView view = new TextView(this);
-                  view.setText(text);
+                  view.setText(value);
                   view.setTextSize(size);
                   view.setTextColor(color);
                   return view;
               }
 
+              private void addText(String value, int size, int color) {
+                  TextView view = makeText(value, size, color);
+                  view.setPadding(0, dp(5), 0, dp(5));
+                  root.addView(view);
+              }
+
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(dp(22), dp(35), dp(22), dp(22));
-                  root.setBackgroundColor(Color.rgb(12, 18, 34));
-
-                  ScrollView scroll = new ScrollView(this);
-                  scroll.addView(root);
-
-                  TextView title = makeText(
-                      "MYSTIC PAY", 30, Color.WHITE
-                  );
-                  title.setTypeface(null, 1);
-                  root.addView(title);
-
-                  TextView subtitle = makeText(
-                      "Automatic Payment SMS Detector", 14,
-                      Color.LTGRAY
-                  );
-                  root.addView(subtitle);
-
-                  TextView note = makeText(
-                      "\nThis app detects payment SMS containing a TrxID. " +
-                      "Messages are stored locally on this phone in this first version.",
-                      14, Color.LTGRAY
-                  );
-                  root.addView(note);
-
-                  statusText = makeText(
-                      "\nChecking SMS permission...", 17, Color.WHITE
-                  );
-                  root.addView(statusText);
-
-                  Button permissionButton = new Button(this);
-                  permissionButton.setText("Allow SMS Access");
-                  permissionButton.setOnClickListener(v -> {
-                      if (checkSelfPermission(Manifest.permission.RECEIVE_SMS)
-                              != PackageManager.PERMISSION_GRANTED) {
-                          requestPermissions(
-                              new String[]{Manifest.permission.RECEIVE_SMS}, 101
-                          );
-                      } else {
-                          updateScreen();
-                      }
-                  });
-
-                  LinearLayout.LayoutParams buttonParams =
-                      new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      );
-                  buttonParams.topMargin = dp(18);
-                  root.addView(permissionButton, buttonParams);
-
-                  TextView heading = makeText(
-                      "\nLatest Detected Transaction", 19, Color.WHITE
-                  );
-                  heading.setTypeface(null, 1);
-                  root.addView(heading);
-
-                  latestText = makeText(
-                      "\nNo payment SMS detected yet.", 14, Color.LTGRAY
-                  );
-                  latestText.setPadding(0, dp(12), 0, dp(20));
-                  root.addView(latestText);
-
-                  setContentView(scroll);
-                  updateScreen();
+                  renderDashboard();
               }
 
               @Override
               protected void onResume() {
                   super.onResume();
-                  updateScreen();
+                  renderDashboard();
               }
 
-              private void updateScreen() {
-                  boolean allowed =
-                      checkSelfPermission(Manifest.permission.RECEIVE_SMS)
-                      == PackageManager.PERMISSION_GRANTED;
+              private void renderDashboard() {
+                  root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(dp(22), dp(28), dp(22), dp(28));
+                  root.setBackgroundColor(Color.rgb(12, 18, 34));
 
-                  statusText.setText(
-                      allowed
-                      ? "\n● SMS Access: ENABLED"
-                      : "\n● SMS Access: NOT ENABLED"
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setFillViewport(true);
+                  scroll.addView(root);
+                  setContentView(scroll);
+
+                  TextView title = makeText("MYSTIC PAY", 29, Color.WHITE);
+                  title.setTypeface(null, 1);
+                  root.addView(title);
+                  addText("SMART TRANSACTION MANAGER", 12, Color.LTGRAY);
+
+                  boolean permissionGranted = checkSelfPermission(
+                      Manifest.permission.RECEIVE_SMS
+                  ) == PackageManager.PERMISSION_GRANTED;
+
+                  TextView status = makeText(
+                      permissionGranted ? "● SMS ACCESS ENABLED" : "● SMS ACCESS NOT ENABLED",
+                      15,
+                      permissionGranted ? Color.rgb(80, 220, 140) : Color.YELLOW
                   );
+                  status.setPadding(0, dp(18), 0, dp(8));
+                  root.addView(status);
 
-                  statusText.setTextColor(
-                      allowed ? Color.rgb(80, 220, 140) : Color.YELLOW
-                  );
+                  if (!permissionGranted) {
+                      Button permissionButton = new Button(this);
+                      permissionButton.setText("Allow SMS Access");
+                      permissionButton.setOnClickListener(view -> requestPermissions(
+                          new String[]{Manifest.permission.RECEIVE_SMS}, 101
+                      ));
+                      root.addView(permissionButton);
+                  }
 
-                  String body = getSharedPreferences(
-                      "mysticpay", MODE_PRIVATE
-                  ).getString("message", null);
+                  JSONArray transactions = loadTransactions();
+                  double totalAmount = 0.0;
 
-                  String sender = getSharedPreferences(
-                      "mysticpay", MODE_PRIVATE
-                  ).getString("sender", "Unknown");
+                  for (int i = 0; i < transactions.length(); i++) {
+                      JSONObject item = transactions.optJSONObject(i);
+                      if (item != null) {
+                          totalAmount += item.optDouble("amount", 0.0);
+                      }
+                  }
 
-                  latestText.setText(
-                      body == null
-                      ? "\nNo payment SMS detected yet."
-                      : "\nSender: " + sender + "\n\n" + body
-                  );
+                  addText("\nOVERVIEW", 18, Color.WHITE);
+                  addText("Total detected transactions: " + transactions.length(), 16, Color.WHITE);
+                  addText("Total detected amount: Tk " +
+                      String.format(Locale.US, "%.2f", totalAmount), 16, Color.rgb(100, 220, 160));
+
+                  addText("\nTRANSACTION HISTORY", 19, Color.WHITE);
+
+                  if (transactions.length() == 0) {
+                      TextView empty = makeText(
+                          "No supported payment SMS detected yet.", 14, Color.LTGRAY
+                      );
+                      empty.setPadding(0, dp(12), 0, dp(18));
+                      root.addView(empty);
+                  }
+
+                  for (int i = transactions.length() - 1; i >= 0; i--) {
+                      JSONObject item = transactions.optJSONObject(i);
+                      if (item == null) continue;
+
+                      String method = item.optString("method", "Payment SMS");
+                      String txnId = item.optString("txnId", "Unknown");
+                      String amount = item.optString("amount", "0.00");
+                      String sender = item.optString("sender", "Hidden");
+                      long timestamp = item.optLong("time", 0L);
+
+                      String dateText = timestamp > 0
+                          ? DateFormat.getDateTimeInstance().format(new Date(timestamp))
+                          : "Time unavailable";
+
+                      TextView card = makeText(
+                          method + "\n" +
+                          "Amount: Tk " + amount + "\n" +
+                          "Transaction ID: " + txnId + "\n" +
+                          "Sender: " + sender + "\n" +
+                          dateText + "\n" +
+                          "STATUS: DETECTED (NOT BANK-VERIFIED)",
+                          14,
+                          Color.WHITE
+                      );
+                      card.setPadding(dp(14), dp(13), dp(14), dp(13));
+                      card.setBackgroundColor(Color.rgb(29, 40, 62));
+
+                      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      );
+                      params.topMargin = dp(10);
+                      root.addView(card, params);
+                  }
+
+                  addText("\nPrivacy: payment SMS details are stored locally on this phone. " +
+                      "They are not sent to a server.", 12, Color.LTGRAY);
+                  addText("Mystic Pay v1.1", 12, Color.GRAY);
+              }
+
+              private JSONArray loadTransactions() {
+                  String saved = getSharedPreferences("mysticpay", MODE_PRIVATE)
+                      .getString("transactions", "[]");
+                  try {
+                      return new JSONArray(saved);
+                  } catch (Exception ignored) {
+                      return new JSONArray();
+                  }
               }
 
               @Override
               public void onRequestPermissionsResult(
-                      int requestCode, String[] permissions, int[] results) {
-                  super.onRequestPermissionsResult(
-                      requestCode, permissions, results
-                  );
-                  updateScreen();
+                      int requestCode, String[] permissions, int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  renderDashboard();
               }
           }
           EOF
@@ -283,71 +308,169 @@ jobs:
           import android.content.BroadcastReceiver;
           import android.content.Context;
           import android.content.Intent;
-          import android.telephony.SmsMessage;
+          import android.content.SharedPreferences;
           import android.provider.Telephony;
+          import android.telephony.SmsMessage;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
 
           import java.util.Locale;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
 
           public class SmsReceiver extends BroadcastReceiver {
+
+              private static final Pattern TXN_PATTERN = Pattern.compile(
+                  "\\b(?:Txn\\s*ID|Trx\\s*ID|Transaction\\s*ID)\\s*[:#-]?\\s*([A-Z0-9-]{5,})\\b",
+                  Pattern.CASE_INSENSITIVE
+              );
+
+              private static final Pattern AMOUNT_PATTERN = Pattern.compile(
+                  "(?:\\bAmount\\s*:\\s*(?:(?:Tk\\.?|BDT)\\s*)?|(?:Tk\\.?|BDT)\\s*)([0-9,]+(?:\\.[0-9]{1,2})?)",
+                  Pattern.CASE_INSENSITIVE
+              );
+
+              private static final Pattern SENDER_PATTERN = Pattern.compile(
+                  "(?m)^\\s*Sender\\s*:\\s*([^\\r\\n]+)",
+                  Pattern.CASE_INSENSITIVE
+              );
 
               @Override
               public void onReceive(Context context, Intent intent) {
                   if (intent == null ||
-                      !Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(
-                          intent.getAction()
-                      )) {
+                      !Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())) {
                       return;
                   }
 
-                  SmsMessage[] messages =
-                      Telephony.Sms.Intents.getMessagesFromIntent(intent);
-
-                  if (messages == null) return;
+                  SmsMessage[] messages = Telephony.Sms.Intents.getMessagesFromIntent(intent);
+                  if (messages == null || messages.length == 0) return;
 
                   StringBuilder body = new StringBuilder();
-                  String sender = "Unknown";
+                  String origin = "";
+                  long timestamp = System.currentTimeMillis();
 
                   for (SmsMessage message : messages) {
                       if (message == null) continue;
-
                       if (message.getOriginatingAddress() != null) {
-                          sender = message.getOriginatingAddress();
+                          origin = message.getOriginatingAddress();
                       }
-
-                      body.append(message.getMessageBody());
+                      if (message.getMessageBody() != null) {
+                          if (body.length() > 0) body.append("\n");
+                          body.append(message.getMessageBody());
+                      }
+                      if (message.getTimestampMillis() > 0) {
+                          timestamp = message.getTimestampMillis();
+                      }
                   }
 
-                  String text = body.toString();
-                  String lower = text.toLowerCase(Locale.ROOT);
+                  String sms = body.toString();
+                  String lower = sms.toLowerCase(Locale.ROOT);
 
-                  
-                   boolean hasTrxId =
-               lower.contains("trxid") ||
-               lower.contains("trx id") ||
-               lower.contains("txnid") ||
-               lower.contains("txn id") ||
-               lower.contains("transaction id") ||
-               lower.contains("transactionid");
+                  boolean looksLikeReceivedPayment =
+                      lower.contains("received") ||
+                      lower.contains("cash-in") ||
+                      lower.contains("cash in");
 
+                  if (!looksLikeReceivedPayment) return;
 
-                  if (hasTrxId) {
-                      context.getSharedPreferences(
-                          "mysticpay", Context.MODE_PRIVATE
-                      ).edit()
-                          .putString("message", text)
-                          .putString("sender", sender)
-                          .apply();
+                  String txnId = findFirst(TXN_PATTERN, sms);
+                  String amountText = findFirst(AMOUNT_PATTERN, sms);
+                  if (txnId == null || amountText == null) return;
+
+                  String normalizedAmount = amountText.replace(",", "");
+                  double amount;
+                  try {
+                      amount = Double.parseDouble(normalizedAmount);
+                  } catch (NumberFormatException ignored) {
+                      return;
+                  }
+                  if (amount <= 0) return;
+
+                  String senderText = findFirst(SENDER_PATTERN, sms);
+                  String maskedSender = maskSender(senderText);
+                  String method = detectMethod(origin, lower);
+
+                  saveTransaction(context, method, txnId, normalizedAmount,
+                      maskedSender, timestamp);
+              }
+
+              private static String findFirst(Pattern pattern, String text) {
+                  Matcher matcher = pattern.matcher(text);
+                  return matcher.find() ? matcher.group(1).trim() : null;
+              }
+
+              private static String maskSender(String sender) {
+                  if (sender == null || sender.trim().isEmpty()) return "Hidden";
+                  String digits = sender.replaceAll("\\D", "");
+                  if (digits.length() >= 4) {
+                      return "••••" + digits.substring(digits.length() - 4);
+                  }
+                  return "Hidden";
+              }
+
+              private static String detectMethod(String origin, String lowerBody) {
+                  String source = (origin + " " + lowerBody).toLowerCase(Locale.ROOT);
+                  if (source.contains("nagad")) return "Nagad";
+                  if (source.contains("bkash") || source.contains("b-kash")) return "bKash";
+                  if (source.contains("rocket")) return "Rocket";
+                  if (source.contains("upay")) return "Upay";
+                  return "Payment SMS";
+              }
+
+              private static void saveTransaction(
+                      Context context, String method, String txnId,
+                      String amount, String sender, long timestamp) {
+
+                  SharedPreferences prefs = context.getSharedPreferences(
+                      "mysticpay", Context.MODE_PRIVATE
+                  );
+
+                  JSONArray oldRecords;
+                  try {
+                      oldRecords = new JSONArray(prefs.getString("transactions", "[]"));
+                  } catch (Exception ignored) {
+                      oldRecords = new JSONArray();
+                  }
+
+                  for (int i = 0; i < oldRecords.length(); i++) {
+                      JSONObject oldItem = oldRecords.optJSONObject(i);
+                      if (oldItem != null && txnId.equalsIgnoreCase(
+                              oldItem.optString("txnId", ""))) {
+                          return; // Ignore duplicate transaction IDs.
+                      }
+                  }
+
+                  try {
+                      JSONObject item = new JSONObject();
+                      item.put("method", method);
+                      item.put("txnId", txnId);
+                      item.put("amount", amount);
+                      item.put("sender", sender);
+                      item.put("time", timestamp);
+
+                      JSONArray updated = new JSONArray();
+                      int firstToKeep = Math.max(0, oldRecords.length() - 199);
+                      for (int i = firstToKeep; i < oldRecords.length(); i++) {
+                          updated.put(oldRecords.getJSONObject(i));
+                      }
+                      updated.put(item);
+
+                      prefs.edit().putString("transactions", updated.toString()).apply();
+                  } catch (Exception ignored) {
+                      // Ignore malformed local data; do not crash the SMS receiver.
                   }
               }
           }
           EOF
 
-      - name: Build APK
+      - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
-      - name: Save APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: MysticPay-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 7
