@@ -320,11 +320,15 @@ jobs:
                   String text = body.toString();
                   String lower = text.toLowerCase(Locale.ROOT);
 
-                  boolean hasTrxId =
-                      lower.contains("trxid") ||
-                      lower.contains("trx id") ||
-                      lower.contains("transaction id") ||
-                      lower.contains("transactionid");
+                  
+                   boolean hasTrxId =
+               lower.contains("trxid") ||
+               lower.contains("trx id") ||
+               lower.contains("txnid") ||
+               lower.contains("txn id") ||
+               lower.contains("transaction id") ||
+               lower.contains("transactionid");
+
 
                   if (hasTrxId) {
                       context.getSharedPreferences(
