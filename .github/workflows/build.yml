@@ -1,0 +1,349 @@
+
+name: Build MysticPay APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get project
+        uses: actions/checkout@v6
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Create Mystic Pay app
+        run: |
+          mkdir -p app/src/main/java/com/mysticpay/app
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = 'MysticPay'
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.13.0' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.mysticpay.app'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.mysticpay.app'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.RECEIVE_SMS" />
+
+              <application
+                  android:allowBackup="false"
+                  android:label="Mystic Pay"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                  </activity>
+
+                  <receiver
+                      android:name=".SmsReceiver"
+                      android:enabled="true"
+                      android:exported="true"
+                      android:permission="android.permission.BROADCAST_SMS">
+
+                      <intent-filter android:priority="999">
+                          <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+                      </intent-filter>
+
+                  </receiver>
+
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/mysticpay/app/MainActivity.java <<'EOF'
+          package com.mysticpay.app;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.pm.PackageManager;
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          public class MainActivity extends Activity {
+
+              private TextView statusText;
+              private TextView latestText;
+
+              private int dp(int value) {
+                  return (int) (value * getResources().getDisplayMetrics().density);
+              }
+
+              private TextView makeText(String text, int size, int color) {
+                  TextView view = new TextView(this);
+                  view.setText(text);
+                  view.setTextSize(size);
+                  view.setTextColor(color);
+                  return view;
+              }
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(dp(22), dp(35), dp(22), dp(22));
+                  root.setBackgroundColor(Color.rgb(12, 18, 34));
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(root);
+
+                  TextView title = makeText(
+                      "MYSTIC PAY", 30, Color.WHITE
+                  );
+                  title.setTypeface(null, 1);
+                  root.addView(title);
+
+                  TextView subtitle = makeText(
+                      "Automatic Payment SMS Detector", 14,
+                      Color.LTGRAY
+                  );
+                  root.addView(subtitle);
+
+                  TextView note = makeText(
+                      "\nThis app detects payment SMS containing a TrxID. " +
+                      "Messages are stored locally on this phone in this first version.",
+                      14, Color.LTGRAY
+                  );
+                  root.addView(note);
+
+                  statusText = makeText(
+                      "\nChecking SMS permission...", 17, Color.WHITE
+                  );
+                  root.addView(statusText);
+
+                  Button permissionButton = new Button(this);
+                  permissionButton.setText("Allow SMS Access");
+                  permissionButton.setOnClickListener(v -> {
+                      if (checkSelfPermission(Manifest.permission.RECEIVE_SMS)
+                              != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(
+                              new String[]{Manifest.permission.RECEIVE_SMS}, 101
+                          );
+                      } else {
+                          updateScreen();
+                      }
+                  });
+
+                  LinearLayout.LayoutParams buttonParams =
+                      new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      );
+                  buttonParams.topMargin = dp(18);
+                  root.addView(permissionButton, buttonParams);
+
+                  TextView heading = makeText(
+                      "\nLatest Detected Transaction", 19, Color.WHITE
+                  );
+                  heading.setTypeface(null, 1);
+                  root.addView(heading);
+
+                  latestText = makeText(
+                      "\nNo payment SMS detected yet.", 14, Color.LTGRAY
+                  );
+                  latestText.setPadding(0, dp(12), 0, dp(20));
+                  root.addView(latestText);
+
+                  setContentView(scroll);
+                  updateScreen();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  updateScreen();
+              }
+
+              private void updateScreen() {
+                  boolean allowed =
+                      checkSelfPermission(Manifest.permission.RECEIVE_SMS)
+                      == PackageManager.PERMISSION_GRANTED;
+
+                  statusText.setText(
+                      allowed
+                      ? "\n● SMS Access: ENABLED"
+                      : "\n● SMS Access: NOT ENABLED"
+                  );
+
+                  statusText.setTextColor(
+                      allowed ? Color.rgb(80, 220, 140) : Color.YELLOW
+                  );
+
+                  String body = getSharedPreferences(
+                      "mysticpay", MODE_PRIVATE
+                  ).getString("message", null);
+
+                  String sender = getSharedPreferences(
+                      "mysticpay", MODE_PRIVATE
+                  ).getString("sender", "Unknown");
+
+                  latestText.setText(
+                      body == null
+                      ? "\nNo payment SMS detected yet."
+                      : "\nSender: " + sender + "\n\n" + body
+                  );
+              }
+
+              @Override
+              public void onRequestPermissionsResult(
+                      int requestCode, String[] permissions, int[] results) {
+                  super.onRequestPermissionsResult(
+                      requestCode, permissions, results
+                  );
+                  updateScreen();
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/mysticpay/app/SmsReceiver.java <<'EOF'
+          package com.mysticpay.app;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.telephony.SmsMessage;
+          import android.provider.Telephony;
+
+          import java.util.Locale;
+
+          public class SmsReceiver extends BroadcastReceiver {
+
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                  if (intent == null ||
+                      !Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(
+                          intent.getAction()
+                      )) {
+                      return;
+                  }
+
+                  SmsMessage[] messages =
+                      Telephony.Sms.Intents.getMessagesFromIntent(intent);
+
+                  if (messages == null) return;
+
+                  StringBuilder body = new StringBuilder();
+                  String sender = "Unknown";
+
+                  for (SmsMessage message : messages) {
+                      if (message == null) continue;
+
+                      if (message.getOriginatingAddress() != null) {
+                          sender = message.getOriginatingAddress();
+                      }
+
+                      body.append(message.getMessageBody());
+                  }
+
+                  String text = body.toString();
+                  String lower = text.toLowerCase(Locale.ROOT);
+
+                  boolean hasTrxId =
+                      lower.contains("trxid") ||
+                      lower.contains("trx id") ||
+                      lower.contains("transaction id") ||
+                      lower.contains("transactionid");
+
+                  if (hasTrxId) {
+                      context.getSharedPreferences(
+                          "mysticpay", Context.MODE_PRIVATE
+                      ).edit()
+                          .putString("message", text)
+                          .putString("sender", sender)
+                          .apply();
+                  }
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Save APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MysticPay-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
